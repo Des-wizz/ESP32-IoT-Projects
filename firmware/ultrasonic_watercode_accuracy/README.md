@@ -50,7 +50,7 @@ Single-file sketch, `ultrasonic_watercode_accuracy.ino`:
 | 33 | Button UP | Internal pull-up, active LOW |
 | 32 | Button DOWN | Internal pull-up, active LOW |
 | 14 | Button ENTER | Internal pull-up, active LOW |
-| 12 | Button ESC | Internal pull-up, active LOW (strapping pin) |
+| 13 | Button ESC | Internal pull-up, active LOW (moved from GPIO 12 in v1.1) |
 | 21 / 22 | OLED SDA / SCL | I2C (default pins) |
 
 Confirm pin suitability for the exact board before wiring.
@@ -64,7 +64,7 @@ Confirm pin suitability for the exact board before wiring.
 
 ## 7. How it works
 
-1. Each loop takes 15 distance readings, keeps the middle one, subtracts `SENSOR_OFFSET` (8 cm) and limits it to the tank depth `TANK_BOTTOM_CM` (16 cm).
+1. One distance reading is taken every 20 ms without pausing the loop. Every 15 readings (about 300 ms), the middle value is kept, `SENSOR_OFFSET` (8 cm) is subtracted, and the result is limited to the tank depth `TANK_BOTTOM_CM` (16 cm).
 2. The distance becomes a level in %, smoothed so it changes gradually. While the pump runs, the level is not allowed to drop, which stops ripples from reading as falling water. At 99 % or above it shows 100 %.
 3. The FC-28 reading is averaged. 1200 or more means the source has water.
 4. **Auto mode:** the pump turns on at 20 % or below, stays on while filling, and turns off at 99 %. It always turns off if the source is dry.
@@ -108,13 +108,11 @@ Do not commit your real Wi-Fi password or Blynk token.
 
 ## 10. Known issues and limitations
 
-- **Blynk never connects:** `loop()` calls `Blynk.run()` only when `Blynk.connected()` is already true, but `Blynk.run()` is what makes the connection in the first place. Calling `Blynk.run()` on every loop (or whenever Wi-Fi is connected) fixes this.
-- Each loop spends over 300 ms reading sensors (15 × 20 ms plus the FC-28 reads), so button presses can feel slow or get missed.
-- GPIO 12 is a boot strapping pin. Holding ESC while powering on can stop some ESP32 modules from booting.
+- While Blynk is offline, each reconnect attempt (every 10 s) can pause the loop for up to 1 s.
+- Mode and mute settings reset to AUTO / unmuted after a reboot.
 
 ## 11. Future improvements
 
-- Read the sensors on a timer so the buttons and Blynk stay responsive.
 - Save the mode and mute settings to flash.
 
 ## 12. Revision history
@@ -122,3 +120,4 @@ Do not commit your real Wi-Fi password or Blynk token.
 | Date | Version | Changes |
 |---|---|---|
 | 2026-12-01 | 1.0 | Initial upload |
+| 2026-12-01 | 1.1 | Blynk now connects (reconnect every 10 s); non-blocking sensor sampling for responsive buttons; OLED refresh throttled; ESC button moved from GPIO 12 to GPIO 13 |

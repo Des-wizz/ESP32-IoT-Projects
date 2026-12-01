@@ -58,7 +58,7 @@ BlynkTimer bTimer;
 #define BTN_UP         33
 #define BTN_DOWN       32
 #define BTN_ENTER      14
-#define BTN_ESC        12
+#define BTN_ESC        13   // Moved from GPIO 12 (boot strapping pin)
 
 
 // =====================================================
@@ -213,37 +213,79 @@ float readUltrasonic() {
 
 
 // =====================================================
-// FILTERED DISTANCE
+// FILTERED DISTANCE (NON-BLOCKING)
+// =====================================================
+//
+// Takes ONE ultrasonic sample every 20 ms instead of
+// 15 samples in a row with delay(). The loop keeps
+// running between samples, so buttons and Blynk stay
+// responsive.
+//
+// Returns true when all 15 samples are collected and
+// a new median distance has been written to result.
 // =====================================================
 
-float getFilteredDistance() {
+const int DIST_SAMPLES = 15;
 
-  const int SAMPLES = 15;
+const unsigned long DIST_SAMPLE_INTERVAL = 20;
 
-  float samples[SAMPLES];
+float distSamples[DIST_SAMPLES];
+
+int distSampleCount = 0;
+
+unsigned long lastDistSampleTime = 0;
 
 
-  for (
-    int i = 0;
-    i < SAMPLES;
-    i++
+bool sampleFilteredDistance(
+  float &result
+) {
+
+  if (
+    millis() -
+    lastDistSampleTime <
+    DIST_SAMPLE_INTERVAL
   ) {
 
-    float val =
-      readUltrasonic();
-
-
-    samples[i] =
-      (
-        val <= 0
-      )
-        ? TANK_BOTTOM_CM + SENSOR_OFFSET
-        : val;
-
-
-    delay(20);
+    return false;
 
   }
+
+
+  lastDistSampleTime =
+    millis();
+
+
+  float val =
+    readUltrasonic();
+
+
+  distSamples[distSampleCount] =
+    (
+      val <= 0
+    )
+      ? TANK_BOTTOM_CM + SENSOR_OFFSET
+      : val;
+
+
+  distSampleCount++;
+
+
+  if (
+    distSampleCount <
+    DIST_SAMPLES
+  ) {
+
+    return false;
+
+  }
+
+
+  distSampleCount = 0;
+
+
+  const int SAMPLES = DIST_SAMPLES;
+
+  float *samples = distSamples;
 
 
   // ---------------------------------------------------
@@ -312,7 +354,9 @@ float getFilteredDistance() {
   }
 
 
-  return dist;
+  result = dist;
+
+  return true;
 
 }
 
@@ -1488,13 +1532,43 @@ void loop() {
 
   // ---------------------------------------------------
   // BLYNK
+  //
+  // Blynk.run() must be called to keep the connection.
+  // If Wi-Fi is up but Blynk is not connected, try to
+  // connect (1 s max) every 10 s so the pump control
+  // is never paused for long.
   // ---------------------------------------------------
 
+  static unsigned long
+    lastBlynkAttempt = 0;
+
+
   if (
-    Blynk.connected()
+    WiFi.status() == WL_CONNECTED
   ) {
 
-    Blynk.run();
+    if (
+      Blynk.connected()
+    ) {
+
+      Blynk.run();
+
+    }
+
+    else if (
+      millis() -
+      lastBlynkAttempt >=
+      10000
+      ||
+      lastBlynkAttempt == 0
+    ) {
+
+      lastBlynkAttempt =
+        millis();
+
+      Blynk.connect(1000);
+
+    }
 
   }
 
@@ -1510,35 +1584,42 @@ void loop() {
 
 
   // ---------------------------------------------------
-  // ULTRASONIC
+  // ULTRASONIC + LEVEL + FC-28
+  //
+  // Runs only when a new 15-sample median is ready
+  // (about every 300 ms), same rate as before, so the
+  // level filter behaves the same.
   // ---------------------------------------------------
 
-  state.distance =
-    getFilteredDistance();
+  float newDistance;
 
 
-  // ---------------------------------------------------
-  // LEVEL
-  // ---------------------------------------------------
+  if (
+    sampleFilteredDistance(
+      newDistance
+    )
+  ) {
 
-  state.percentage =
-    processLevel(
-      state.distance
-    );
-
-
-  // ---------------------------------------------------
-  // FC-28
-  // ---------------------------------------------------
-
-  state.fc28Value =
-    readFC28();
+    state.distance =
+      newDistance;
 
 
-  state.waterAvailable =
-    checkWaterAvailability(
-      state.fc28Value
-    );
+    state.percentage =
+      processLevel(
+        state.distance
+      );
+
+
+    state.fc28Value =
+      readFC28();
+
+
+    state.waterAvailable =
+      checkWaterAvailability(
+        state.fc28Value
+      );
+
+  }
 
 
   // ---------------------------------------------------
@@ -1556,10 +1637,34 @@ void loop() {
 
 
   // ---------------------------------------------------
-  // OLED
+  // OLED (every 150 ms; menu changes show immediately)
   // ---------------------------------------------------
 
-  refreshDisplay();
+  static unsigned long
+    lastDisplay = 0;
+
+  static unsigned long
+    lastDisplayedPress = 0;
+
+
+  if (
+    millis() -
+    lastDisplay >=
+    150
+    ||
+    lastDebounce !=
+    lastDisplayedPress
+  ) {
+
+    lastDisplay =
+      millis();
+
+    lastDisplayedPress =
+      lastDebounce;
+
+    refreshDisplay();
+
+  }
 
 
   // ---------------------------------------------------
